@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Joc de Notes Musicals Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>tailwind.config = { darkMode: 'class' };</script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body { font-family: 'Inter', sans-serif; transition: background-color 0.3s ease; min-height: 100vh; min-height: 100dvh; }
+        /* Pantalla de joc: en pantalles baixes s'amaga el títol perquè tot càpiga sense scroll */
+        @media (max-height: 720px) { body[data-screen="game"] #appTitle { display: none; } }
+        @media (max-width: 480px) { .note-button small { display: none; } }
+        /* Mòbil en horitzontal / pantalles molt baixes: tot compacte perquè càpiga sense scroll */
+        @media (max-height: 500px) {
+            body { padding: .25rem !important; }
+            footer { display: none !important; }
+            #app { padding: .5rem !important; margin-bottom: 0 !important; }
+            #appTitle { display: none !important; }
+            #langScreen, #modeScreen, #speedScreen { row-gap: .4rem !important; }
+            #langScreen > *, #modeScreen > *, #speedScreen > * { margin-top: 0 !important; }
+            #langScreen button, #modeScreen button, #speedScreen button { padding-block: .35rem !important; }
+            #setupScreen:not(.hidden) { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: .4rem !important; }
+            #setupScreen > * { margin-top: 0 !important; }
+            #noteSelection, #setupScreen > p, #backModeBtn { grid-column: 1 / -1 !important; }
+            #progressTrack { display: none !important; }
+            #gameScreen > *, #gameUI > * { margin-top: 0 !important; margin-bottom: .25rem !important; }
+            #feedbackMessage { min-height: 1.75rem !important; }
+            #listenBtn, #backToSetupBtn { padding-block: .25rem !important; }
+            .note-button { padding-block: .35rem !important; }
+            #endGameContainer > div { padding-block: .25rem !important; row-gap: .4rem !important; }
+        }
+
+        /* Mode fosc: controlat només per la classe "dark" de <html> */
+        html.dark body { background-color: #1a1a2e !important; color: #e2e8f0 !important; }
+        html.dark .bg-white { background-color: #16213e !important; color: #e2e8f0 !important; }
+        html.dark #gameCanvas { background-color: #1b2640 !important; }
+        html.dark .note-card { background-color: #334155 !important; color: #f8fafc !important; }
+        html.dark .text-gray-600 { color: #cbd5e1 !important; }
+        html.dark .text-gray-700 { color: #e2e8f0 !important; }
+        html.dark .note-card:hover { background-color: #1e293b !important; }
+
+        .note-card { background-color: #f1f5f9 !important; color: #1e293b !important; transition: all 0.2s !important; border: 1px solid transparent !important; }
+        .note-card:hover { background-color: #e2e8f0 !important; }
+        .note-card:focus-within { outline: 2px solid #6366f1 !important; }
+        .note-button { position: relative !important; transition: all 0.1s ease-in-out !important; transform: translateY(0) !important; text-shadow: 0 1px 2px rgba(0,0,0,.45) !important; }
+        .note-button:active { transform: translateY(2px) !important; }
+        .note-button:focus-visible { outline: 3px solid #fff !important; outline-offset: 2px !important; }
+        .note-button[aria-disabled="true"] { opacity: .75 !important; cursor: default !important; }
+        .note-button small { opacity: .9 !important; font-weight: 400 !important; margin-left: 2px !important; font-size: .6em !important; }
+        #gameCanvas { border-radius: 8px !important; box-shadow: 0 4px 12px rgba(0,0,0,.1) !important; max-width: 100% !important; }
+
+        @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-8px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(5px)} }
+        .shake { animation: shake .4s ease !important; }
+        @media (prefers-reduced-motion: reduce) { .shake { animation: none !important; } }
+
+        footer { text-align: center !important; margin-top: .5rem !important; padding-bottom: .5rem !important; }
+
+        /* Resposta correcta / triada: NOMÉS contorn i insígnia, mai el color del botó */
+        .note-button.is-correct { outline: 4px solid #22c55e !important; outline-offset: 3px !important; opacity: 1 !important; }
+        .note-button.is-wrong { outline: 4px solid #dc2626 !important; outline-offset: 3px !important; opacity: 1 !important; }
+        .note-button.is-correct::after, .note-button.is-wrong::after {
+            position: absolute !important; top: -8px !important; right: -6px !important; width: 18px !important; height: 18px !important; border-radius: 9999px !important;
+            font-size: .7rem !important; line-height: 18px !important; text-align: center !important; color: #fff !important; text-shadow: none !important;
+            box-shadow: 0 1px 3px rgba(0,0,0,.4) !important;
+        }
+        .note-button.is-correct::after { content: '✓' !important; background: #16a34a !important; }
+        .note-button.is-wrong::after { content: '✗' !important; background: #dc2626 !important; }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center p-2 sm:p-4 bg-slate-50">
+
+    <div id="toolbar" class="w-full max-w-2xl flex justify-end gap-2 mb-3">
+        <button id="muteToggle" aria-pressed="false" aria-label="Silenciar el so" class="p-2 rounded-full bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 transition shadow-md">🔊</button>
+        <button id="themeToggle" data-i18n-aria="themeAria" aria-label="Canviar entre mode clar i fosc" class="p-2 rounded-full bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 transition shadow-md">
+            🌙 / ☀️
+        </button>
+    </div>
+
+    <div id="app" class="w-full max-w-2xl bg-white rounded-xl shadow-2xl p-3 sm:p-6 md:p-8 mb-2">
+        <h1 id="appTitle" data-i18n="title" class="text-2xl sm:text-3xl font-bold text-center text-indigo-600 mb-3 sm:mb-6 border-b-2 border-indigo-100 pb-2 sm:pb-3">Aprén les Notes!</h1>
+
+        <div id="langScreen" class="space-y-3 sm:space-y-4">
+            <p class="text-center text-2xl font-bold text-indigo-600 mb-2">🌍 Idioma · Language</p>
+            <button data-lang="va" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xl py-4 rounded-xl shadow-md transition">Valencià <small class="opacity-80 font-normal">1</small></button>
+            <button data-lang="es" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xl py-4 rounded-xl shadow-md transition">Castellano <small class="opacity-80 font-normal">2</small></button>
+            <button data-lang="en" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xl py-4 rounded-xl shadow-md transition">English <small class="opacity-80 font-normal">3</small></button>
+        </div>
+
+        <div id="modeScreen" class="space-y-3 sm:space-y-4">
+            <p data-i18n="modeTitle" class="text-center text-gray-600 text-lg">Tria el mode de joc:</p>
+            <button id="mode1Btn" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left flex items-center gap-3">
+                <span class="text-3xl" role="img" aria-hidden="true">⏳</span>
+                <div class="flex-1">
+                    <span class="block text-xl font-bold"><span class="opacity-80 mr-2">1</span><span data-i18n="mode1">Sense temporitzador</span></span>
+                    <span class="block text-xs sm:text-sm mt-1" data-i18n="mode1Desc"></span>
+                </div>
+            </button>
+            <button id="mode2Btn" class="w-full bg-green-600 hover:bg-green-700 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left flex items-center gap-3">
+                <span class="text-3xl" role="img" aria-hidden="true">⏱️</span>
+                <div class="flex-1">
+                    <span class="block text-xl font-bold"><span class="opacity-80 mr-2">2</span><span data-i18n="mode2">Amb temporitzador</span></span>
+                    <span class="block text-xs sm:text-sm mt-1" data-i18n="mode2Desc"></span>
+                </div>
+            </button>
+            <button id="mode3Btn" class="w-full bg-orange-500 hover:bg-orange-600 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left flex items-center gap-3">
+                <span class="text-3xl" role="img" aria-hidden="true">🏃</span>
+                <div class="flex-1">
+                    <span class="block text-xl font-bold"><span class="opacity-80 mr-2">3</span><span data-i18n="mode3">Notes amb desplaçament</span></span>
+                    <span class="block text-xs sm:text-sm mt-1" data-i18n="mode3Desc"></span>
+                </div>
+            </button>
+            <button id="backLangBtn" data-i18n="backLang" class="w-full text-sm text-gray-600 underline py-1">← Canviar idioma</button>
+        </div>
+
+        <div id="speedScreen" class="space-y-3 sm:space-y-4">
+            <p data-i18n="speedTitle" class="text-center text-gray-600 text-lg">Tria la velocitat:</p>
+            <button id="speed1Btn" class="w-full bg-green-600 hover:bg-green-700 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left">
+                <span class="block text-xl font-bold"><span class="opacity-80 mr-2">1</span><span data-i18n="speed1">Normal</span></span>
+            </button>
+            <button id="speed2Btn" class="w-full bg-orange-500 hover:bg-orange-600 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left">
+                <span class="block text-xl font-bold"><span class="opacity-80 mr-2">2</span><span data-i18n="speed2">Ràpid</span></span>
+            </button>
+            <button id="speed3Btn" class="w-full bg-red-600 hover:bg-red-700 text-white rounded-xl py-3 sm:py-4 px-4 sm:px-5 shadow-md transition text-left">
+                <span class="block text-xl font-bold"><span class="opacity-80 mr-2">3</span><span data-i18n="speed3">Molt ràpid</span></span>
+            </button>
+            <button id="backSpeedBtn" data-i18n="backMode" class="w-full text-sm text-gray-600 underline py-1">← Canviar mode</button>
+        </div>
+
+        <div id="setupScreen" class="space-y-3 sm:space-y-6">
+            <p data-i18n="pickNotes" class="text-center text-gray-600">Selecciona les notes per practicar:</p>
+            <div id="noteSelection" class="grid grid-cols-4 gap-2 sm:gap-3"></div>
+            <p id="setupMsg" role="alert" class="hidden text-center font-bold text-red-600 bg-red-50 dark:bg-red-900/30 rounded-lg py-2"></p>
+            <button id="selectAllBtn" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 rounded-lg transition">
+                Seleccionar Totes
+            </button>
+            <button id="startGameBtn" data-i18n="start" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg shadow-md transition">
+                Començar Joc
+            </button>
+            <button id="backModeBtn" data-i18n="backMode" class="w-full text-sm text-gray-600 underline py-1">← Canviar mode</button>
+        </div>
+
+        <div id="gameScreen" class="hidden space-y-2 sm:space-y-4">
+            <div id="gameUI">
+                <div class="flex justify-between items-center text-base sm:text-lg font-semibold text-gray-700">
+                    <span id="scoreDisplay">Puntuació: 0 / 20</span>
+                    <span id="livesDisplay" class="text-xl" role="img" aria-label="Vides: 3 de 3"></span>
+                    <span id="timerDisplay" role="timer" data-i18n-aria="timeLeft" class="hidden text-xl font-bold tabular-nums">⏱ 1:00</span>
+                </div>
+                <div class="w-full h-3 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden my-2" role="progressbar" aria-label="Progrés" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0" id="progressTrack">
+                    <div id="progressBar" class="h-full bg-green-500 transition-all duration-300" style="width:0%"></div>
+                </div>
+
+                <p id="pointsDisplay" class="hidden text-center text-xl font-bold text-orange-500 tabular-nums mb-1">Punts: 0</p>
+
+                <div id="feedbackMessage" role="status" aria-live="polite" class="text-center text-xl font-bold min-h-[3rem] sm:min-h-[3.5rem] flex items-center justify-center rounded-lg transition-all duration-300 mb-2">
+                    Quina nota és?
+                </div>
+
+                <div class="flex justify-center mb-2 sm:mb-6 w-full">
+                    <canvas id="gameCanvas" role="img" data-i18n-aria="canvasAria" aria-label="Pentagrama amb una nota que cal identificar"></canvas>
+                </div>
+
+                <div class="flex justify-center mb-2 sm:mb-4">
+                    <button id="listenBtn" data-i18n="listen" class="text-sm bg-indigo-500 hover:bg-indigo-600 text-white font-semibold py-2 px-5 rounded-lg shadow transition">🔊 Escoltar la nota</button>
+                </div>
+
+                <div id="answerButtons" class="flex flex-nowrap justify-center gap-1 sm:gap-2"></div>
+                <p data-i18n="keysHint" class="hidden sm:block text-center text-xs text-gray-600 mt-3">Pots respondre també amb les tecles 1–8.</p>
+
+                <div class="flex justify-center mt-2 sm:mt-6">
+                    <button id="backToSetupBtn" data-i18n="backSetup" class="text-sm bg-gray-600 hover:bg-gray-700 text-white py-2 px-6 rounded shadow-md">
+                        Tornar a Configuració
+                    </button>
+                </div>
+            </div>
+            <div id="endGameContainer" class="hidden"></div>
+        </div>
+    </div>
+
+    <footer>
+        <p class="text-gray-700 dark:text-gray-300 font-medium text-xs sm:text-base">Miguel Castellá Viciano</p>
+    </footer>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const root = document.documentElement;
+            const $ = id => document.getElementById(id);
+            const MAX_SCORE = 20, MAX_ERRORS = 3, TIME_LIMIT = 60;
+            const SCROLL_START = 540, SCROLL_END = 100;   // x inicial (dreta) i x de la clau de sol
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const isDark = () => root.classList.contains('dark');
+
+            const store = {
+                get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+            };
+
+            // --- IDIOMES ---
+            const I18N = {
+                va: {
+                    htmlLang: 'ca-valencia', docTitle: 'Joc de Notes Musicals Pro', title: 'Aprén les Notes!',
+                    modeTitle: 'Tria el mode de joc:', mode1: 'Sense temporitzador', mode1Desc: 'Practica a poc a poc: arriba a 20 punts abans de perdre 3 vides.',
+                    mode2: 'Amb temporitzador', mode2Desc: 'Tens 1 minut: quants encerts pots fer?', mode3: 'Notes amb desplaçament', mode3Desc: 'La nota ve cap a la clau de sol: encerta-la abans que hi arribe! 20 punts, 3 vides.', missed: l => `⏰ Massa tard! Era un ${l}`, speedTitle: 'Tria la velocitat:', speed1: 'Normal', speed2: 'Ràpid', speed3: 'Molt ràpid', points: n => `Punts: ${n}`, best: n => `Rècord: ${n}`, newBest: '🏅 Nou rècord!', backLang: '← Canviar idioma', backMode: '← Canviar mode',
+                    pickNotes: 'Selecciona les notes per practicar:', selectAll: 'Seleccionar Totes', deselectAll: 'Deseleccionar Totes',
+                    start: 'Començar Joc', pickOne: 'Tria alguna nota per començar!', themeAria: 'Canviar entre mode clar i fosc',
+                    mute: 'Silenciar el so', unmute: 'Activar el so',
+                    score: (s, m) => `Puntuació: ${s} / ${m}`, hits: n => `Encerts: ${n}`, lives: (l, m) => `Vides: ${l} de ${m}`,
+                    progress: 'Progrés', timeLeft: 'Temps restant', whichNote: 'Quina nota és?',
+                    canvasAria: 'Pentagrama amb una nota que cal identificar', keysHint: 'Pots respondre també amb les tecles 1–8.',
+                    backSetup: 'Tornar a Configuració', listen: '🔊 Escoltar la nota', good: '✨ Molt bé!', wrong: l => `❌ Oh! Era un ${l}`,
+                    noteAria: l => `Nota ${l}`, low: n => `${n} greu`, high: n => `${n} agut`,
+                    win: m => `🎉 Enhorabona! Has arribat a ${m} punts.`, lose: '💪 No et preocupes! Estàs aprenent molt bé.',
+                    again: 'Començar de nou', changeNotes: 'Canviar selecció de notes', timeUp: 'Temps esgotat!',
+                    timedResult: n => `Has fet ${n} ${n === 1 ? 'encert' : 'encerts'} en 1 minut`, errorsLine: n => `Errors: ${n}`,
+                    notes: { Do: 'Do', Re: 'Re', Mi: 'Mi', Fa: 'Fa', Sol: 'Sol', La: 'La', Si: 'Si' }
+                },
+                es: {
+                    htmlLang: 'es', docTitle: 'Juego de Notas Musicales Pro', title: '¡Aprende las Notas!',
+                    modeTitle: 'Elige el modo de juego:', mode1: 'Sin temporizador', mode1Desc: 'Practica con calma: llega a 20 puntos antes de perder 3 vidas.',
+                    mode2: 'Con temporizador', mode2Desc: 'Tienes 1 minuto: ¿cuántos aciertos puedes conseguir?', mode3: 'Notas con desplazamiento', mode3Desc: 'La nota viaja hacia la clave de sol: ¡aciértala antes de que llegue! 20 puntos, 3 vidas.', missed: l => `⏰ ¡Demasiado tarde! Era un ${l}`, speedTitle: 'Elige la velocidad:', speed1: 'Normal', speed2: 'Rápido', speed3: 'Muy rápido', points: n => `Puntos: ${n}`, best: n => `Récord: ${n}`, newBest: '🏅 ¡Nuevo récord!', backLang: '← Cambiar idioma', backMode: '← Cambiar modo',
+                    pickNotes: 'Selecciona las notas para practicar:', selectAll: 'Seleccionar todas', deselectAll: 'Deseleccionar todas',
+                    start: 'Empezar juego', pickOne: '¡Elige alguna nota para empezar!', themeAria: 'Cambiar entre modo claro y oscuro',
+                    mute: 'Silenciar el sonido', unmute: 'Activar el sonido',
+                    score: (s, m) => `Puntuación: ${s} / ${m}`, hits: n => `Aciertos: ${n}`, lives: (l, m) => `Vidas: ${l} de ${m}`,
+                    progress: 'Progreso', timeLeft: 'Tiempo restante', whichNote: '¿Qué nota es?',
+                    canvasAria: 'Pentagrama con una nota que hay que identificar', keysHint: 'También puedes responder con las teclas 1–8.',
+                    backSetup: 'Volver a Configuración', listen: '🔊 Escuchar la nota', good: '✨ ¡Muy bien!', wrong: l => `❌ ¡Oh! Era un ${l}`,
+                    noteAria: l => `Nota ${l}`, low: n => `${n} grave`, high: n => `${n} agudo`,
+                    win: m => `🎉 ¡Enhorabuena! Has llegado a ${m} puntos.`, lose: '💪 ¡No te preocupes! Estás aprendiendo muy bien.',
+                    again: 'Empezar de nuevo', changeNotes: 'Cambiar selección de notas', timeUp: '¡Se acabó el tiempo!',
+                    timedResult: n => `Has hecho ${n} ${n === 1 ? 'acierto' : 'aciertos'} en 1 minuto`, errorsLine: n => `Errores: ${n}`,
+                    notes: { Do: 'Do', Re: 'Re', Mi: 'Mi', Fa: 'Fa', Sol: 'Sol', La: 'La', Si: 'Si' }
+                },
+                en: {
+                    htmlLang: 'en', docTitle: 'Musical Notes Game Pro', title: 'Learn the Notes!',
+                    modeTitle: 'Choose a game mode:', mode1: 'No timer', mode1Desc: 'Take your time: reach 20 points before losing 3 lives.',
+                    mode2: 'With timer', mode2Desc: 'You have 1 minute: how many correct answers can you get?', mode3: 'Scrolling notes', mode3Desc: 'The note travels towards the treble clef: name it before it arrives! 20 points, 3 lives.', missed: l => `⏰ Too late! It was ${l}`, speedTitle: 'Choose the speed:', speed1: 'Normal', speed2: 'Fast', speed3: 'Very fast', points: n => `Points: ${n}`, best: n => `Best: ${n}`, newBest: '🏅 New record!', backLang: '← Change language', backMode: '← Change mode',
+                    pickNotes: 'Select the notes to practise:', selectAll: 'Select all', deselectAll: 'Deselect all',
+                    start: 'Start game', pickOne: 'Pick at least one note to start!', themeAria: 'Switch between light and dark mode',
+                    mute: 'Mute sound', unmute: 'Unmute sound',
+                    score: (s, m) => `Score: ${s} / ${m}`, hits: n => `Correct: ${n}`, lives: (l, m) => `Lives: ${l} of ${m}`,
+                    progress: 'Progress', timeLeft: 'Time left', whichNote: 'Which note is this?',
+                    canvasAria: 'Staff with a note to identify', keysHint: 'You can also answer with the 1–8 keys.',
+                    backSetup: 'Back to Setup', listen: '🔊 Listen to the note', good: '✨ Well done!', wrong: l => `❌ Oh! It was ${l}`,
+                    noteAria: l => `Note ${l}`, low: n => `low ${n}`, high: n => `high ${n}`,
+                    win: m => `🎉 Congratulations! You reached ${m} points.`, lose: "💪 Don't worry! You're learning fast.",
+                    again: 'Play again', changeNotes: 'Change note selection', timeUp: "Time's up!",
+                    timedResult: n => `You got ${n} correct ${n === 1 ? 'answer' : 'answers'} in 1 minute`, errorsLine: n => `Mistakes: ${n}`,
+                    notes: { Do: 'C', Re: 'D', Mi: 'E', Fa: 'F', Sol: 'G', La: 'A', Si: 'B' }
+                }
+            };
+            let lang = 'va';
+            const t = (k, ...a) => { const v = I18N[lang][k]; return typeof v === 'function' ? v(...a) : v; };
+
+            // --- MODE FOSC ---
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            const applyTheme = () => { const t = store.get('theme'); root.classList.toggle('dark', t ? t === 'dark' : mq.matches); };
+            applyTheme();
+            if (mq.addEventListener) mq.addEventListener('change', () => { if (!store.get('theme')) { applyTheme(); drawScene(noteColor); } });
+            $('themeToggle').onclick = () => {
+                root.classList.toggle('dark');
+                store.set('theme', isDark() ? 'dark' : 'light');
+                drawScene(noteColor);
+            };
+
+            // --- SILENCI ---
+            let muted = store.get('muted') === '1';
+            const muteBtn = $('muteToggle');
+            function renderMute() {
+                muteBtn.textContent = muted ? '🔇' : '🔊';
+                muteBtn.setAttribute('aria-pressed', String(muted));
+                muteBtn.setAttribute('aria-label', muted ? t('unmute') : t('mute'));
+            }
+            muteBtn.onclick = () => { muted = !muted; store.set('muted', muted ? '1' : '0'); renderMute(); };
+            renderMute();
+
+            // --- ÀUDIO ---
+            const AudioEngine = {
+                ctx: null, musicGain: null,
+                frequencies: { 'Do4': 261.63, 'Re4': 293.66, 'Mi4': 329.63, 'Fa4': 349.23, 'Sol4': 392.00, 'La4': 440.00, 'Si4': 493.88, 'Do5': 523.25 },
+                init() { if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); },
+                ready() { this.init(); if (this.ctx.state === 'suspended') this.ctx.resume(); return this.ctx; },
+                // Una nota amb atac suau i caiguda exponencial
+                tone(freq, start, dur, o = {}) {
+                    const c = this.ctx, osc = c.createOscillator(), gain = c.createGain();
+                    const type = o.type || 'triangle', vol = o.vol || 0.2;
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, start);
+                    if (o.slideTo) osc.frequency.exponentialRampToValueAtTime(o.slideTo, start + dur);
+                    gain.gain.setValueAtTime(0.0001, start);
+                    gain.gain.exponentialRampToValueAtTime(vol, start + 0.012);
+                    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+                    osc.connect(gain); gain.connect(o.dest || c.destination);
+                    osc.start(start); osc.stop(start + dur + 0.05);
+                },
+                play(noteId, force = false, delay = 0) {
+                    if (muted && !force) return;
+                    try {
+                        const c = this.ready();
+                        this.tone(this.frequencies[noteId], c.currentTime + delay, 0.8, { vol: 0.2 });
+                    } catch (e) {}
+                },
+                // So d'errada: dos tons greus que baixen ("wah-wah")
+                playError() {
+                    if (muted) return;
+                    try {
+                        const c = this.ready(), t = c.currentTime;
+                        const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; lp.connect(c.destination);
+                        this.tone(233, t, 0.2, { type: 'sawtooth', vol: 0.16, dest: lp, slideTo: 196 });
+                        this.tone(185, t + 0.19, 0.34, { type: 'sawtooth', vol: 0.18, dest: lp, slideTo: 104 });
+                    } catch (e) {}
+                },
+                // Fanfàrria festiva (composició pròpia): melodia + baix + sonalls
+                playFanfare() {
+                    if (muted) return;
+                    try {
+                        const c = this.ready();
+                        this.stopMusic();
+                        const out = c.createGain(); out.gain.value = 1; out.connect(c.destination);
+                        this.musicGain = out;
+                        const t0 = c.currentTime + 0.15, e = 0.19;
+                        const F = { C3: 130.81, F3: 174.61, G3: 196, G4: 392, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46,
+                                    G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, E6: 1318.51, G6: 1567.98 };
+                        const melody = [
+                            ['G4', 0, 1], ['C5', 1, 1], ['E5', 2, 1], ['G5', 3, 1], ['C6', 4, 3],
+                            ['E5', 8, 1], ['G5', 9, 1], ['C6', 10, 1], ['B5', 11, 1], ['A5', 12, 1], ['F5', 13, 1], ['D5', 14, 2],
+                            ['G4', 16, 1], ['C5', 17, 1], ['E5', 18, 1], ['G5', 19, 1], ['C6', 20, 1], ['E6', 21, 1], ['G6', 22, 2]
+                        ];
+                        melody.forEach(([n, s0, l]) => {
+                            this.tone(F[n], t0 + s0 * e, l * e + 0.12, { type: 'square', vol: 0.06, dest: out });
+                            this.tone(F[n], t0 + s0 * e, l * e + 0.12, { type: 'triangle', vol: 0.14, dest: out });
+                        });
+                        // Acord final
+                        ['C5', 'E5', 'G5', 'C6'].forEach(n => {
+                            this.tone(F[n], t0 + 24 * e, 1.3, { type: 'triangle', vol: 0.12, dest: out });
+                            this.tone(F[n], t0 + 24 * e, 1.3, { type: 'square', vol: 0.04, dest: out });
+                        });
+                        // Baix "oom-pah"
+                        const roots = ['C3', 'G3', 'F3', 'G3', 'C3', 'G3'];
+                        for (let i = 0; i < 24; i += 2) this.tone(F[roots[Math.floor(i / 4)]], t0 + i * e, 0.3, { type: 'triangle', vol: 0.22, dest: out });
+                        this.tone(F.C3, t0 + 24 * e, 1.3, { type: 'triangle', vol: 0.25, dest: out });
+                        // Sonalls (soroll blanc filtrat)
+                        const nb = c.createBuffer(1, Math.floor(c.sampleRate * 0.05), c.sampleRate), d = nb.getChannelData(0);
+                        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+                        for (let i = 1; i < 25; i += 2) {
+                            const src = c.createBufferSource(), g = c.createGain(), hp = c.createBiquadFilter();
+                            src.buffer = nb; hp.type = 'highpass'; hp.frequency.value = 6000; g.gain.value = 0.3;
+                            src.connect(hp); hp.connect(g); g.connect(out); src.start(t0 + i * e);
+                        }
+                    } catch (err) {}
+                },
+                stopMusic() {
+                    if (this.musicGain && this.ctx) {
+                        try { this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04); } catch (e) {}
+                    }
+                    this.musicGain = null;
+                }
+            };
+
+            const NOTE_COLOR_MAP = {
+                'Do': { base: '#ef4444', dark: '#991b1b' }, 'Re': { base: '#f97316', dark: '#9a3412' },
+                'Mi': { base: '#ca8a04', dark: '#713f12' }, 'Fa': { base: '#16a34a', dark: '#14532d' },
+                'Sol': { base: '#0891b2', dark: '#155e75' }, 'La': { base: '#6366f1', dark: '#3730a3' },
+                'Si': { base: '#c026d3', dark: '#86198f' }, 'Do\'': { base: '#ef4444', dark: '#991b1b' }
+            };
+            const ALL_NOTES = [
+                { name: 'Do', id: 'Do5', yIndex: 3.0 }, { name: 'Si', id: 'Si4', yIndex: 4.0 },
+                { name: 'La', id: 'La4', yIndex: 5.0 }, { name: 'Sol', id: 'Sol4', yIndex: 6.0 },
+                { name: 'Fa', id: 'Fa4', yIndex: 7.0 }, { name: 'Mi', id: 'Mi4', yIndex: 8.0 },
+                { name: 'Re', id: 'Re4', yIndex: 9.0 }, { name: 'Do', id: 'Do4', yIndex: 10.0 }
+            ];
+            const ORDERED_IDS = [
+                { id: 'Do4', display: 'Do' }, { id: 'Re4', display: 'Re' }, { id: 'Mi4', display: 'Mi' },
+                { id: 'Fa4', display: 'Fa' }, { id: 'Sol4', display: 'Sol' }, { id: 'La4', display: 'La' },
+                { id: 'Si4', display: 'Si' }, { id: 'Do5', display: 'Do\'' }
+            ];
+
+            const noteName = d => I18N[lang].notes[d.replace("'", '')] + (d.endsWith("'") ? "'" : '');
+            const labelOf = n => n.id === 'Do4' ? t('low', noteName('Do')) : n.id === 'Do5' ? t('high', noteName('Do')) : noteName(n.name || n.display);
+
+            // --- ESTAT ---
+            let score = 0, errors = 0, notesToPractice = [], currentNote = null, lastNoteId = null;
+            let answered = false, gameActive = false, nextTimer = null, noteColor = null, bounceId = null, scrollId = null, noteX = 275, scrollSpeed = 50, points = 0;
+            // Errors recents per nota (persistents): les més fallades surten més sovint
+            let timed = false, scrolling = false, timerId = null, endAt = 0;
+            let misses = {};
+            try { misses = JSON.parse(store.get('noteMisses') || '{}') || {}; } catch (e) {}
+
+            // --- CANVAS RESPONSIU ---
+            const canvas = $('gameCanvas'), ctx = canvas.getContext('2d');
+            let scale = 1, ratio = window.devicePixelRatio || 1;
+
+            function setupCanvas() {
+                const avail = canvas.parentElement.clientWidth || 550;
+                const w = Math.min(550, avail, Math.max(220, innerHeight * 0.75));   // limita també per l'alçada de la pantalla
+                scale = w / 550; ratio = window.devicePixelRatio || 1;
+                canvas.style.width = w + 'px'; canvas.style.height = (200 * scale) + 'px';
+                canvas.width = Math.round(w * ratio); canvas.height = Math.round(200 * scale * ratio);
+            }
+
+            // Clau de sol: traç vectorial (Path2D) de gruix variable, sense dependre de cap tipografia
+            const CLEF_BODY = new Path2D('M 45 158 C 41 173 63 178 64 160 C 65 140 59 92 62 52 C 63 36 66 26 72 28 C 80 32 75 56 60 72 C 44 88 33 104 39 120 C 45 138 77 141 83 118 C 87 100 71 88 58 96 C 46 104 48 123 60 123 C 68 123 71 112 64 108');
+            const CLEF_STEM = new Path2D('M 60.8 54 C 57.8 92 62.6 140 62 160 L 66 160 C 67 140 60.4 92 63.4 54 Z');
+            const CLEF_BOWL = new Path2D('M 44 129 C 52 139 70 140 79 126');
+            function drawClef(color) {
+                ctx.strokeStyle = color; ctx.fillStyle = color;
+                ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                ctx.lineWidth = 2.8; ctx.stroke(CLEF_BODY);
+                ctx.fill(CLEF_STEM);
+                ctx.lineWidth = 4; ctx.stroke(CLEF_BOWL);
+                ctx.beginPath(); ctx.arc(45, 156.5, 4.6, 0, Math.PI * 2); ctx.fill();
+                ctx.lineCap = 'butt';
+            }
+
+            function drawStaff() {
+                const c = isDark() ? '#818cf8' : '#333';
+                ctx.strokeStyle = c; ctx.lineWidth = 2;
+                for (let i = 0; i < 5; i++) {
+                    const y = 50 + i * 20;
+                    ctx.beginPath(); ctx.moveTo(20, y); ctx.lineTo(530, y); ctx.stroke();
+                }
+                drawClef(isDark() ? '#e2e8f0' : '#333');
+            }
+
+            function drawNote(note, color, dy = 0, x = 275) {
+                const y = 50 + note.yIndex * 10 + dy;
+                ctx.fillStyle = color || (isDark() ? '#f8fafc' : '#333');
+                ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.ellipse(x, y, 12, 9, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath();
+                if (note.yIndex > 4) { ctx.moveTo(x + 11, y); ctx.lineTo(x + 11, y - 60); }
+                else { ctx.moveTo(x - 11, y); ctx.lineTo(x - 11, y + 60); }
+                ctx.stroke();
+                if (note.yIndex >= 10) { ctx.beginPath(); ctx.moveTo(x - 20, 150); ctx.lineTo(x + 20, 150); ctx.stroke(); }
+            }
+
+            function drawScene(color = null, dy = 0) {
+                ctx.setTransform(ratio * scale, 0, 0, ratio * scale, 0, 0);
+                ctx.clearRect(0, 0, 550, 200);
+                drawStaff();
+                if (scrolling) {   // línia discontínua: zona on la nota "xoca" amb la clau
+                    ctx.save(); ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(220,38,38,.4)';
+                    ctx.beginPath(); ctx.moveTo(SCROLL_END - 14, 32); ctx.lineTo(SCROLL_END - 14, 168); ctx.stroke(); ctx.restore();
+                }
+                if (currentNote) drawNote(currentNote, color, dy, noteX);
+            }
+
+            function bounceNote(color) {
+                if (reduceMotion) return drawScene(color);
+                const start = performance.now(), dur = 600;
+                cancelAnimationFrame(bounceId); cancelAnimationFrame(scrollId);
+                (function frame(now) {
+                    const t = Math.min((now - start) / dur, 1);
+                    drawScene(color, -Math.abs(Math.sin(t * Math.PI * 2)) * 16 * (1 - t));
+                    if (t < 1) bounceId = requestAnimationFrame(frame);
+                })(start);
+            }
+
+            let confettiRaf = null, confettiCanvas = null;
+            function stopConfetti() {
+                cancelAnimationFrame(confettiRaf); confettiRaf = null;
+                if (confettiCanvas) { confettiCanvas.remove(); confettiCanvas = null; }
+            }
+            function stopCelebration() { stopConfetti(); AudioEngine.stopMusic(); }
+            function celebrate() { confetti(); AudioEngine.playFanfare(); }
+
+            // Confeti: pluja contínua + canonades des de les dues cantonades
+            function confetti(duration = 5500) {
+                stopConfetti();
+                const c = document.createElement('canvas');
+                c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:50';
+                c.width = innerWidth; c.height = innerHeight;
+                document.body.appendChild(c);
+                confettiCanvas = c;
+                const g = c.getContext('2d'), W = c.width, H = c.height;
+                const cols = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#6366f1', '#d946ef', '#ffffff'];
+                const ps = [];
+                const add = (x, y, vx, vy) => ps.push({
+                    x, y, vx, vy, s: 7 + Math.random() * 7, r: Math.random() * 6, vr: (Math.random() - .5) * .4,
+                    col: cols[Math.floor(Math.random() * cols.length)], round: Math.random() < .25
+                });
+                const cannon = fromLeft => {
+                    for (let i = 0; i < 60; i++) {
+                        const a = (fromLeft ? -1 : -1) * (0.9 + Math.random() * 0.7), sp = 11 + Math.random() * 10;
+                        const dir = fromLeft ? 1 : -1;
+                        add(fromLeft ? 0 : W, H, dir * Math.abs(Math.cos(a)) * sp * (0.5 + Math.random() * .5), Math.sin(a) * sp);
+                    }
+                };
+                const t0 = performance.now();
+                let bursts = 0;
+                (function loop(now) {
+                    const el = now - t0;
+                    g.clearRect(0, 0, W, H);
+                    if (!reduceMotion && el > bursts * 1000 && bursts < 4) { cannon(true); cannon(false); bursts++; }
+                    if (el < duration * .7) for (let i = 0; i < 3; i++) add(Math.random() * W, -15, (Math.random() - .5) * 3, 2 + Math.random() * 3);
+                    for (let i = ps.length - 1; i >= 0; i--) {
+                        const p = ps[i];
+                        p.vy += 0.14; p.vx *= 0.992; p.vy = Math.min(p.vy, 7);
+                        p.x += p.vx; p.y += p.vy; p.r += p.vr;
+                        if (p.y > H + 20) { ps.splice(i, 1); continue; }
+                        g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.col;
+                        g.scale(1, Math.cos(p.r * 2.3));   // efecte de gir en 3D
+                        if (p.round) { g.beginPath(); g.arc(0, 0, p.s / 2.2, 0, Math.PI * 2); g.fill(); }
+                        else g.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * .66);
+                        g.restore();
+                    }
+                    if (el < duration || ps.length) confettiRaf = requestAnimationFrame(loop); else stopConfetti();
+                })(t0);
+            }
+
+            function shakeCanvas() {
+                if (reduceMotion) return;
+                canvas.classList.remove('shake'); void canvas.offsetWidth; canvas.classList.add('shake');
+            }
+
+            // --- UI ---
+            function updateHud() {
+                const pd = $('pointsDisplay');
+                pd.classList.toggle('hidden', !scrolling);
+                if (scrolling) pd.textContent = t('points', points);
+                if (timed) { $('scoreDisplay').textContent = t('hits', score); return; }
+                $('scoreDisplay').textContent = t('score', score, MAX_SCORE);
+                const left = MAX_ERRORS - errors;
+                const lives = $('livesDisplay');
+                lives.textContent = '❤️'.repeat(Math.max(left, 0)) + '🖤'.repeat(Math.min(errors, MAX_ERRORS));
+                lives.setAttribute('aria-label', t('lives', Math.max(left, 0), MAX_ERRORS));
+                $('progressBar').style.width = (score / MAX_SCORE * 100) + '%';
+                $('progressTrack').setAttribute('aria-valuenow', score);
+            }
+
+            function setFeedback(text, cls) {
+                const f = $('feedbackMessage');
+                f.textContent = text;
+                f.className = 'text-center font-bold min-h-[3rem] sm:min-h-[3.5rem] flex items-center justify-center rounded-lg w-full ' + cls;
+            }
+
+            function handleAnswer(e) {
+                if (answered || !gameActive) return;
+                answered = true;
+                const btn = e.currentTarget;
+                const correct = btn.dataset.id === currentNote.id;   // compara per id (Do greu ≠ Do agut)
+                const cur = misses[currentNote.id] || 0;
+
+                if (correct) {
+                    score++;
+                    // Mode 3: com més lluny de la clau contestes, més punts (10–100)
+                    const gain = scrolling ? Math.round(10 + 90 * Math.max(0, Math.min(1, (noteX - SCROLL_END) / (SCROLL_START - SCROLL_END)))) : 0;
+                    points += gain;
+                    misses[currentNote.id] = Math.max(0, cur - 0.5);
+                    AudioEngine.play(currentNote.id);
+                    btn.classList.add('is-correct');
+                    setFeedback(t('good') + (scrolling ? ' +' + gain : ''), 'text-lg sm:text-2xl text-green-600 bg-green-50 dark:bg-green-900/30');
+                    noteColor = '#16a34a'; bounceNote(noteColor);
+                } else {
+                    errors++;
+                    misses[currentNote.id] = Math.min(8, cur + 1);
+                    AudioEngine.playError();
+                    AudioEngine.play(currentNote.id, false, 0.6);   // després, escoltar la nota correcta
+                    btn.classList.add('is-wrong');
+                    const good = $('answerButtons').querySelector(`[data-id="${currentNote.id}"]`);
+                    if (good) good.classList.add('is-correct');
+                    try { if (navigator.vibrate) navigator.vibrate(200); } catch (err) {}
+                    setFeedback(t('wrong', labelOf(currentNote)), 'text-lg sm:text-2xl text-red-600 bg-red-50 dark:bg-red-900/30');
+                    noteColor = '#dc2626'; drawScene(noteColor); shakeCanvas();
+                }
+                store.set('noteMisses', JSON.stringify(misses));
+                updateHud();
+                // aria-disabled (no "disabled") perquè el focus de teclat no es perdi
+                Array.from($('answerButtons').children).forEach(b => b.setAttribute('aria-disabled', 'true'));
+
+                afterAnswer(correct);
+            }
+
+            function afterAnswer(correct) {
+                nextTimer = setTimeout(() => {
+                    if (!timed && errors >= MAX_ERRORS) endGame('lose');
+                    else if (!timed && score >= MAX_SCORE) endGame('win');
+                    else nextNote();
+                }, timed ? (correct ? 500 : 1300) : (correct ? 1000 : 2200));
+            }
+
+            // Mode 3: la nota ha arribat a la clau sense ser encertada
+            function handleMiss() {
+                if (answered || !gameActive) return;
+                answered = true; errors++;
+                misses[currentNote.id] = Math.min(8, (misses[currentNote.id] || 0) + 1);
+                AudioEngine.playError();
+                AudioEngine.play(currentNote.id, false, 0.6);
+                const good = $('answerButtons').querySelector(`[data-id="${currentNote.id}"]`);
+                if (good) good.classList.add('is-correct');
+                try { if (navigator.vibrate) navigator.vibrate(200); } catch (err) {}
+                setFeedback(t('missed', labelOf(currentNote)), 'text-lg sm:text-2xl text-red-600 bg-red-50 dark:bg-red-900/30');
+                noteColor = '#dc2626'; drawScene(noteColor); shakeCanvas();
+                store.set('noteMisses', JSON.stringify(misses));
+                updateHud();
+                Array.from($('answerButtons').children).forEach(b => b.setAttribute('aria-disabled', 'true'));
+                afterAnswer(false);
+            }
+
+            // Mode 3: la nota es desplaça de dreta a esquerra mantenint la seua altura
+            function startScroll() {
+                if (!scrolling) return;
+                let last = performance.now();
+                const frame = now => {
+                    if (!gameActive || answered) return;
+                    const dt = Math.min((now - last) / 1000, 0.05); last = now;
+                    noteX -= scrollSpeed * dt;   // px/s del canvas segons la velocitat triada
+                    if (noteX <= SCROLL_END) { noteX = SCROLL_END; drawScene(); handleMiss(); return; }
+                    drawScene();
+                    scrollId = requestAnimationFrame(frame);
+                };
+                scrollId = requestAnimationFrame(frame);
+            }
+
+            function nextNote() {
+                cancelAnimationFrame(bounceId); cancelAnimationFrame(scrollId);
+                // Evita repetir la nota anterior (si hi ha més d'una opció)
+                const pool = notesToPractice.length > 1 ? notesToPractice.filter(n => n.id !== lastNoteId) : notesToPractice;
+                const weights = pool.map(n => 1 + Math.min(misses[n.id] || 0, 6) * 1.5);
+                let r = Math.random() * weights.reduce((a, b) => a + b, 0), k = 0;
+                while (k < pool.length - 1 && (r -= weights[k]) > 0) k++;
+                currentNote = pool[k];
+                lastNoteId = currentNote.id;
+                answered = false; noteColor = null;
+                noteX = scrolling ? SCROLL_START : 275;
+                drawScene();
+                setFeedback(t('whichNote'), 'text-base sm:text-xl text-indigo-500');
+                generateButtons();
+                startScroll();
+            }
+
+            function generateButtons() {
+                const container = $('answerButtons');
+                const focusId = container.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+                container.innerHTML = '';
+                ORDERED_IDS.forEach((n, i) => {
+                    if (!notesToPractice.some(p => p.id === n.id)) return;
+                    const btn = document.createElement('button');
+                    btn.innerHTML = `${noteName(n.display)}<small aria-hidden="true">${i + 1}</small>`;
+                    btn.className = 'note-button text-white font-bold text-sm sm:text-xl px-0 py-2 sm:py-3 rounded-lg shadow-md';
+                    btn.style.cssText = 'flex:1 1 0;min-width:0;max-width:5rem;';
+                    btn.style.backgroundColor = NOTE_COLOR_MAP[n.display].base;
+                    btn.style.boxShadow = `0 4px 0 ${NOTE_COLOR_MAP[n.display].dark}`;
+                    btn.setAttribute('data-note', n.display.replace("'", ""));
+                    btn.setAttribute('data-id', n.id);
+                    btn.setAttribute('aria-keyshortcuts', String(i + 1));
+                    btn.setAttribute('aria-label', t('noteAria', labelOf(n)));
+                    btn.onclick = handleAnswer;
+                    container.appendChild(btn);
+                });
+                if (focusId) { const f = container.querySelector(`[data-id="${focusId}"]`); if (f) f.focus(); }
+            }
+
+            function resetGame() {
+                stopCelebration();
+                clearTimeout(nextTimer); clearInterval(timerId); cancelAnimationFrame(bounceId); cancelAnimationFrame(scrollId);
+                score = 0; errors = 0; points = 0; lastNoteId = null; answered = false; gameActive = true;
+                $('gameUI').classList.remove('hidden');
+                $('endGameContainer').classList.add('hidden');
+                $('livesDisplay').classList.toggle('hidden', timed);
+                $('timerDisplay').classList.toggle('hidden', !timed);
+                const track = $('progressTrack');
+                track.setAttribute('aria-label', t(timed ? 'timeLeft' : 'progress'));
+                track.setAttribute('aria-valuemax', timed ? TIME_LIMIT : MAX_SCORE);
+                updateHud();
+                setupCanvas();
+                nextNote();
+                if (timed) {
+                    endAt = performance.now() + TIME_LIMIT * 1000;
+                    renderTimer(TIME_LIMIT);
+                    timerId = setInterval(tick, 250);
+                }
+            }
+
+            function renderTimer(left) {
+                $('timerDisplay').textContent = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+                $('progressBar').style.width = (left / TIME_LIMIT * 100) + '%';
+                $('progressTrack').setAttribute('aria-valuenow', left);
+            }
+
+            function tick() {
+                const left = Math.max(0, Math.ceil((endAt - performance.now()) / 1000));
+                renderTimer(left);
+                if (left <= 0) endGame('time');
+            }
+
+            function scrollDetails() {
+                const key = 'bestScroll' + scrollSpeed, prev = parseInt(store.get(key) || '0', 10) || 0;
+                const isNew = points > prev;
+                if (isNew) store.set(key, String(points));
+                return `
+                        <p class="text-5xl sm:text-6xl font-bold text-orange-500">${points}</p>
+                        <p class="text-lg text-gray-700">${t('points', points)}</p>
+                        <p class="text-sm text-gray-600">${isNew ? t('newBest') : t('best', prev)}</p>`;
+            }
+
+            function endGame(kind) {
+                gameActive = false;
+                clearTimeout(nextTimer); clearInterval(timerId); cancelAnimationFrame(bounceId); cancelAnimationFrame(scrollId);
+                $('gameUI').classList.add('hidden');
+                const end = $('endGameContainer');
+                end.classList.remove('hidden');
+                const isTime = kind === 'time', win = kind === 'win';
+                const head = isTime ? t('timeUp') : win ? t('win', MAX_SCORE) : t('lose');
+                const details = isTime ? `
+                        <p class="text-5xl sm:text-6xl font-bold text-green-600">${score}</p>
+                        <p class="text-lg text-gray-700">${t('timedResult', score)}</p>
+                        <p class="text-sm text-gray-600">${t('errorsLine', errors)}</p>` : scrolling ? scrollDetails() : '';
+                end.innerHTML = `
+                    <div class="text-center py-4 sm:py-8 space-y-3 sm:space-y-6" role="status">
+                        <h2 class="text-4xl sm:text-5xl">${isTime ? '⏱️' : win ? '🏆' : '⭐'}</h2>
+                        <h3 class="text-2xl font-bold text-indigo-600">${head}</h3>${details}
+                        <div class="flex flex-col gap-3">
+                            <button id="restartBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition text-lg">${t('again')}</button>
+                            <button id="changeNotesBtn" class="text-indigo-500 font-medium underline">${t('changeNotes')}</button>
+                        </div>
+                    </div>`;
+                $('restartBtn').onclick = resetGame;
+                $('changeNotesBtn').onclick = showSetup;
+                $('restartBtn').focus();
+                if (win || (isTime && score > 0)) celebrate();
+            }
+
+            function showSetup() {
+                clearTimeout(nextTimer); clearInterval(timerId); cancelAnimationFrame(bounceId); cancelAnimationFrame(scrollId);
+                gameActive = false;
+                showScreen('setup');
+            }
+
+            $('backToSetupBtn').onclick = showSetup;
+
+            // --- SELECCIÓ DE NOTES (persistent) ---
+            const selectionContainer = $('noteSelection');
+            function renderSelection() {
+                let saved = [];
+                try { saved = JSON.parse(store.get('selectedNotes') || '[]'); } catch (e) {}
+                selectionContainer.innerHTML = ORDERED_IDS.map(n => `
+                    <label class="note-card flex items-center justify-center space-x-1 sm:space-x-3 p-2 sm:p-3 rounded-lg cursor-pointer">
+                        <input type="checkbox" value="${n.id}" class="note-checkbox h-5 w-5 accent-indigo-400" ${saved.includes(n.id) ? 'checked' : ''}>
+                        <span class="font-bold text-base sm:text-lg">${noteName(n.display)}</span>
+                    </label>`).join('');
+                updateSelectAll();
+            }
+
+            const checkboxes = () => Array.from(document.querySelectorAll('.note-checkbox'));
+            function updateSelectAll() {
+                $('selectAllBtn').textContent = checkboxes().every(c => c.checked) ? t('deselectAll') : t('selectAll');
+                $('setupMsg').classList.add('hidden');
+            }
+            selectionContainer.addEventListener('change', () => {
+                updateSelectAll();
+                store.set('selectedNotes', JSON.stringify(checkboxes().filter(c => c.checked).map(c => c.value)));
+            });
+            $('selectAllBtn').onclick = () => {
+                const all = checkboxes().every(c => c.checked);
+                checkboxes().forEach(c => c.checked = !all);
+                selectionContainer.dispatchEvent(new Event('change'));
+            };
+
+            $('startGameBtn').onclick = () => {
+                const selected = checkboxes().filter(c => c.checked).map(c => c.value);
+                if (selected.length === 0) {
+                    const m = $('setupMsg');
+                    m.textContent = t('pickOne');
+                    m.classList.remove('hidden');
+                    return;
+                }
+                notesToPractice = ALL_NOTES.filter(n => selected.includes(n.id));
+                showScreen('game');
+                resetGame();
+            };
+
+            // --- TECLAT: 1–8 ---
+            document.addEventListener('keydown', e => {
+                if (!gameActive || answered || e.ctrlKey || e.metaKey || e.altKey) return;
+                const i = parseInt(e.key, 10);
+                if (i >= 1 && i <= 8) {
+                    const btn = $('answerButtons').querySelector(`[data-id="${ORDERED_IDS[i - 1].id}"]`);
+                    if (btn) btn.click();
+                }
+            });
+
+            function showScreen(name) {
+                stopCelebration();
+                ['lang', 'mode', 'speed', 'setup', 'game'].forEach(n => $(n + 'Screen').classList.toggle('hidden', n !== name));
+                $('toolbar').classList.toggle('hidden', name === 'game');
+                $('appTitle').classList.toggle('hidden', name === 'lang');
+                document.body.dataset.screen = name;
+            }
+
+            // ESC: torna a la pantalla anterior (joc → configuració → mode → idioma)
+            const currentScreen = () => ['lang', 'mode', 'speed', 'setup', 'game'].find(n => !$(n + 'Screen').classList.contains('hidden'));
+            document.addEventListener('keydown', e => {
+                if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
+                const s = currentScreen();
+                if (s === 'game') showSetup();
+                else if (s === 'setup') showScreen(scrolling ? 'speed' : 'mode');
+                else if (s === 'speed') showScreen('mode');
+                else if (s === 'mode') showScreen('lang');
+            });
+
+            function applyLang() {
+                root.lang = I18N[lang].htmlLang;
+                document.title = t('docTitle');
+                document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+                document.querySelectorAll('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
+                renderMute(); renderSelection(); updateHud();
+            }
+
+            const chooseLang = l => { lang = l; applyLang(); showScreen('mode'); };
+            const SPEEDS = { normal: 50, fast: 85, veryfast: 130 };   // px/s: ~9 s, ~5 s i ~3 s per travessar el pentagrama
+            const chooseMode = m => { timed = m === 'timed'; scrolling = m === 'scroll'; showScreen(scrolling ? 'speed' : 'setup'); };
+            const chooseSpeed = k => { scrollSpeed = SPEEDS[k]; showScreen('setup'); };
+            document.querySelectorAll('[data-lang]').forEach(b => { b.onclick = () => chooseLang(b.dataset.lang); });
+            $('mode1Btn').onclick = () => chooseMode('normal');
+            $('mode2Btn').onclick = () => chooseMode('timed');
+            $('mode3Btn').onclick = () => chooseMode('scroll');
+            $('speed1Btn').onclick = () => chooseSpeed('normal');
+            $('speed2Btn').onclick = () => chooseSpeed('fast');
+            $('speed3Btn').onclick = () => chooseSpeed('veryfast');
+            $('backSpeedBtn').onclick = () => showScreen('mode');
+            $('backLangBtn').onclick = () => showScreen('lang');
+            $('backModeBtn').onclick = () => showScreen(scrolling ? 'speed' : 'mode');
+
+            // Dreceres 1/2/3 a les pantalles d'idioma i de mode
+            document.addEventListener('keydown', e => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                const shown = n => !$(n + 'Screen').classList.contains('hidden');
+                if (shown('lang') && { 1: 'va', 2: 'es', 3: 'en' }[e.key]) chooseLang({ 1: 'va', 2: 'es', 3: 'en' }[e.key]);
+                else if (shown('mode') && { 1: 'normal', 2: 'timed', 3: 'scroll' }[e.key]) chooseMode({ 1: 'normal', 2: 'timed', 3: 'scroll' }[e.key]);
+                else if (shown('speed') && { 1: 'normal', 2: 'fast', 3: 'veryfast' }[e.key]) chooseSpeed({ 1: 'normal', 2: 'fast', 3: 'veryfast' }[e.key]);
+            });
+
+            $('listenBtn').onclick = () => { if (currentNote) AudioEngine.play(currentNote.id, true); };
+
+            window.addEventListener('resize', () => { setupCanvas(); drawScene(noteColor); });
+
+            applyLang();
+            showScreen('lang');
+            setupCanvas();
+            drawScene();
+        });
+    </script>
+</body>
+</html>
